@@ -1,0 +1,9 @@
+{
+  "authorized": true,
+  "targets": [
+    "example.com",
+    "api.example.com",
+    "localhost"
+  ],
+  "techniques": ["*"]
+}

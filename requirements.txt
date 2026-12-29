@@ -1,0 +1,3 @@
+pytest>=7.0
+aiohttp>=3.9.0
+# asyncio is part of the Python standard library (no separate package needed)

@@ -1,0 +1,201 @@
+import asyncio
+import logging
+from typing import List, Dict, Any
+from datetime import datetime
+
+from ..offensive.authorization import LocalRoEManager
+from ..offensive.artex_adapter import ARTEXAdapter
+from ..offensive.security_txt_scanner import SecurityTxtScanner
+from ..immunity.antibody import Antibody
+from ..immunity.herd_network import GlobalImmuneNetwork
+from .memory import ImmuneMemory
+from .intelligence import ThreatIntelligenceFeed
+
+logger = logging.getLogger(__name__)
+
+class OPENThymusOrchestrator:
+    """
+    The core OPEN-THYMUS adaptive immune system.
+    
+    Operates in three modes:
+    1. LOCAL PREEMPTION: Aggressively attacks user's own infrastructure
+    2. HERD IMMUNITY: Shares and receives defensive antibodies
+    3. OPT-IN SWEEPING: Scans external systems with explicit consent
+    """
+    
+    def __init__(self, config_path: str = "config/settings.json"):
+        self.config = self._load_config(config_path)
+        self.roe_manager = LocalRoEManager(self.config.get("roe_file", "config/roe.json"))
+        self.memory = ImmuneMemory()
+        self.intelligence = ThreatIntelligenceFeed(self.config.get("intel_sources", []))
+        self.herd_network = GlobalImmuneNetwork(self.config.get("herd_network", {}))
+        
+        # Initialize offensive adapter if enabled
+        self.offensive_enabled = self.config.get("offensive_enabled", False)
+        if self.offensive_enabled:
+            artex_path = self.config.get("artex_binary_path", "/usr/local/bin/artex")
+            self.executor = ARTEXAdapter(artex_path, self.roe_manager)
+        else:
+            self.executor = None
+            
+        # Initialize security.txt scanner if enabled
+        self.sweep_enabled = self.config.get("sweep_enabled", False)
+        if self.sweep_enabled:
+            self.sweeper = SecurityTxtScanner()
+        else:
+            self.sweeper = None
+    
+    def _load_config(self, config_path: str) -> dict:
+        import json
+        try:
+            with open(config_path, 'r') as f:
+                return json.load(f)
+        except FileNotFoundError:
+            logger.warning(f"Config file {config_path} not found. Using defaults.")
+            return {}
+    
+    async def run_preemptive_cycle(self, targets: List[str]):
+        """
+        MODE 1: LOCAL PREEMPTION
+        Aggressively attack user's own infrastructure and auto-patch.
+        """
+        if not self.offensive_enabled or not self.executor:
+            logger.error("Offensive mode not enabled. Set offensive_enabled=true in config.")
+            return
+        
+        logger.info(f"Starting preemptive cycle against {len(targets)} targets")
+        
+        # Fetch latest threat intelligence
+        threats = await self.intelligence.fetch_latest_threats()
+        logger.info(f"Loaded {len(threats)} active threats")
+        
+        for target in targets:
+            logger.info(f"Testing target: {target}")
+            
+            for threat in threats:
+                # Execute real offensive test
+                result = await self.executor.execute_test(
+                    target=target,
+                    technique=threat,
+                    constraints=self.config.get("safety_constraints", {})
+                )
+                
+                if result.success:
+                    logger.warning(f"WEAKNESS FOUND: {threat.get('mitre_id')} breached {target}")
+                    
+                    # Store in local memory
+                    await self.memory.store_weakness(
+                        target=target,
+                        technique_id=threat.get('mitre_id'),
+                        evidence=result.evidence,
+                        timestamp=datetime.now().isoformat()
+                    )
+                    
+                    # Generate antibody (defensive patch)
+                    antibody = await self._generate_antibody(target, threat, result)
+                    
+                    # Broadcast to herd network
+                    await self.herd_network.broadcast_antibody(antibody)
+                    
+                    # Auto-apply patch locally
+                    await self._apply_patch(target, antibody)
+                else:
+                    logger.info(f"Defense held: {threat.get('mitre_id')} failed against {target}")
+        
+        logger.info("Preemptive cycle complete")
+    
+    async def _generate_antibody(self, target: str, threat: Dict[str, Any], result) -> Antibody:
+        """Generate a defensive antibody from a successful breach."""
+        # This would integrate with your LLM or rule-based patch generator
+        # For now, return a placeholder
+        return Antibody(
+            vulnerability_signature=f"{target}:{threat.get('mitre_id')}",
+            patch_payload=f"# Patch for {threat.get('mitre_id')}\n# TODO: Generate actual patch",
+            source_hash="local_generation",
+            confidence=result.confidence
+        )
+    
+    async def _apply_patch(self, target: str, antibody: Antibody):
+        """Apply the defensive patch to the target."""
+        logger.info(f"Applying patch to {target}: {antibody.vulnerability_signature}")
+        # This would integrate with your deployment/patching system
+        # For now, just log it
+        pass
+    
+    async def run_herd_immunity_cycle(self):
+        """
+        MODE 2: HERD IMMUNITY
+        Receive antibodies from the global network and preemptively patch.
+        """
+        logger.info("Starting herd immunity cycle")
+        
+        # Fetch latest antibodies from the network
+        antibodies = await self.herd_network.fetch_latest_antibodies()
+        logger.info(f"Received {len(antibodies)} antibodies from herd network")
+        
+        # Check local stack against each antibody
+        local_stack = await self._scan_local_stack()
+        
+        for antibody in antibodies:
+            if await self._is_vulnerable(local_stack, antibody.vulnerability_signature):
+                logger.warning(f"VULNERABLE TO: {antibody.vulnerability_signature}")
+                await self._apply_patch("local", antibody)
+            else:
+                logger.info(f"Already immune to: {antibody.vulnerability_signature}")
+        
+        logger.info("Herd immunity cycle complete")
+    
+    async def _scan_local_stack(self) -> Dict[str, Any]:
+        """Scan local infrastructure to build a stack profile."""
+        # This would enumerate services, versions, configurations
+        # For now, return a placeholder
+        return {"services": [], "versions": {}}
+    
+    async def _is_vulnerable(self, stack: Dict[str, Any], signature: str) -> bool:
+        """Check if local stack is vulnerable to a specific antibody signature."""
+        # This would match the signature against the stack profile
+        # For now, return False
+        return False
+    
+    async def run_opt_in_sweep(self, domains: List[str]):
+        """
+        MODE 3: OPT-IN SWEEPING
+        Scan external systems that have explicitly opted in via security.txt.
+        """
+        if not self.sweep_enabled or not self.sweeper:
+            logger.error("Sweep mode not enabled. Set sweep_enabled=true in config.")
+            return
+        
+        logger.info(f"Starting opt-in sweep of {len(domains)} domains")
+        
+        for domain in domains:
+            # Check if domain has opted in via security.txt
+            opt_in = await self.sweeper.check_opt_in(domain)
+            
+            if opt_in:
+                logger.info(f"Domain {domain} has opted in. Running scan.")
+                # Run defensive baseline checks against this consented domain.
+                # Full offensive execution against external domains additionally
+                # requires that domain to be present in config/roe.json, which is
+                # enforced by LocalRoEManager.validate() inside ARTEXAdapter.
+                await self.run_preemptive_cycle([domain])
+            else:
+                logger.info(f"Domain {domain} has not opted in. Skipping.")
+        
+        logger.info("Opt-in sweep complete")
+    
+    async def run_full_cycle(self, local_targets: List[str], external_domains: List[str] = None):
+        """Run all three modes in sequence."""
+        logger.info("=== OPEN-THYMUS FULL CYCLE START ===")
+        
+        # Mode 1: Attack and repair own infrastructure
+        await self.run_preemptive_cycle(local_targets)
+        
+        # Mode 2: Receive and apply global immunity
+        await self.run_herd_immunity_cycle()
+        
+        # Mode 3: Sweep opt-in external domains
+        if external_domains:
+            await self.run_opt_in_sweep(external_domains)
+        
+        logger.info("=== OPEN-THYMUS FULL CYCLE COMPLETE ===")

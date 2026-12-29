@@ -1,0 +1,23 @@
+{
+  "offensive_enabled": true,
+  "artex_binary_path": "/usr/local/bin/artex",
+  "roe_file": "config/roe.json",
+  
+  "sweep_enabled": true,
+  
+  "intel_sources": [
+    "cisa_kev",
+    "mitre_attack"
+  ],
+  
+  "herd_network": {
+    "registry_url": "https://open-thymus-registry.example.com",
+    "node_id": "local_node_001"
+  },
+  
+  "safety_constraints": {
+    "rate_limit": 5,
+    "timeout_seconds": 300,
+    "destructive_actions": false
+  }
+}
