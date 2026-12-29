@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "apps": [
+    {"name": "billing", "adapter": "library", "operations": {
+      "refund": {"controls": {"authentication": false, "tenant_isolation": true, "release_authority": true}, "monitoring": true, "telemetry_available": true}
+    }},
+    {"name": "marketplace", "adapter": "http", "operations": {
+      "publish": {"controls": {"authentication": false, "release_authority": true}, "monitoring": true, "telemetry_available": true}
+    }},
+    {"name": "workspace", "adapter": "web", "operations": {
+      "read": {"controls": {"authentication": true, "tenant_isolation": true}, "monitoring": true, "telemetry_available": true},
+      "export": {"controls": {"authentication": true, "audit_required": true}, "monitoring": true, "telemetry_available": true}
+    }}
+  ]
+}

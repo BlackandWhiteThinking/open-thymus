@@ -1,0 +1,46 @@
+name: Continuous defensive learning
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: public-synthetic-learning
+  cancel-in-progress: false
+jobs:
+  learning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore prior synthetic learning ledger
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@v4
+        with:
+          path: learning-state.sqlite
+          key: thymus-learning-v1-${{ github.run_id }}
+          restore-keys: thymus-learning-v1-
+      - name: Learn and independently verify synthetic applications
+        run: |
+          python -m thymus learn --fleet examples/fleet.json --memory learning-state.sqlite > learning-report.json
+          python -m thymus export-immunity --memory learning-state.sqlite > public-recipes.json
+          python -m thymus --ledger learning-state.sqlite verify
+          python -c 'import json; d=json.load(open("learning-report.json")); print("Sources:",d["sources"]); print("Executed checks:",d["checks"]); print("Cycle:",d["cycle"]); print("Outcomes:",[(x["app"],x["operation"],x["control"],x["outcome"]) for x in d["results"]])'
+      - name: Save prior synthetic learning ledger
+        if: github.event_name != 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: learning-state.sqlite
+          key: thymus-learning-v1-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-learning-report
+          path: |
+            learning-report.json
+            public-recipes.json
+          retention-days: 30

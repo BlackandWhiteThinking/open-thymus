@@ -116,3 +116,21 @@ See [requirements traceability](docs/traceability.md), [security model](SECURITY
 ## License
 
 [MIT + No Capture License (MITNC-1.1)](LICENSE). Source-available, not OSI open source. The license defines exclusions by conduct and includes safe harbors and cure provisions. See the exact text; no external blacklist or claim of legal enforceability is made here.
+
+## v0.2: continuous learning and shared immunity
+
+OPEN-THYMUS can now autonomously poll public threat-advisory metadata, maintain a
+persistent learning ledger, generate and prioritize typed defensive control
+recipes, independently revalidate a synthetic fleet, and export generic
+recipes for authenticated cross-instance sharing.
+
+```sh
+python -m thymus learn --fleet examples/fleet.json --memory .thymus-fleet.sqlite --offline
+python -m thymus watch --fleet examples/fleet.json --memory .thymus-fleet.sqlite --interval 3600
+```
+
+The second command runs continuously, polling the configured public sources;
+the first is reproducible without a network. A GitHub Actions learning
+workflow also runs on a six-hour schedule. See
+[continuous learning](docs/continuous-learning.md) for configuration, signed
+sharing, verification and explicit limits.

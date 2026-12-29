@@ -5,6 +5,7 @@ from pathlib import Path
 from .engine import DEFAULT,DEFAULT_CONTROLS,run,report
 from .ledger import Ledger
 from .antibody import propose
+from .learning import cycle, watch, export_recipes
 
 def main(argv=None):
     parser=argparse.ArgumentParser(prog="thymus")
@@ -16,8 +17,24 @@ def main(argv=None):
     r=sub.add_parser("run"); r.add_argument("--run-id"); r.add_argument("--strict",action="store_true")
     sub.add_parser("report"); sub.add_parser("verify")
     b=sub.add_parser("boost"); b.add_argument("--repo",required=True); b.add_argument("--control",required=True); b.add_argument("--signing-key",required=True)
+    for name in ("learn", "watch"):
+        learning=sub.add_parser(name)
+        learning.add_argument("--fleet",required=True)
+        learning.add_argument("--memory",default=".thymus-fleet.sqlite")
+        learning.add_argument("--offline",action="store_true")
+        learning.add_argument("--shared",nargs=3,metavar=("BUNDLE","SIGNATURE","TRUSTED_SIGNERS"))
+        if name=="watch":
+            learning.add_argument("--interval",type=int,default=3600)
+            learning.add_argument("--cycles",type=int,default=0)
+    export=sub.add_parser("export-immunity"); export.add_argument("--memory",default=".thymus-fleet.sqlite")
     a=parser.parse_args(argv)
     try:
+        if a.cmd=="learn":
+            print(json.dumps(cycle(a.fleet,a.memory,offline=a.offline,shared=a.shared),indent=2)); return 0
+        if a.cmd=="watch":
+            watch(a.fleet,a.memory,interval=a.interval,cycles=a.cycles,offline=a.offline,shared=a.shared); return 0
+        if a.cmd=="export-immunity":
+            print(json.dumps(export_recipes(a.memory),indent=2)); return 0
         if a.cmd=="init":
             path=Path(a.target or a.manifest); fixture=path.parent/"canary.json"
             if path.exists() or fixture.exists(): raise ValueError("refusing to overwrite existing file")
