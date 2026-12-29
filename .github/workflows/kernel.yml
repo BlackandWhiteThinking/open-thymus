@@ -1,0 +1,19 @@
+name: Native kernel
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kernel" kernel/main.c
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/sign"
+          ssh-keygen -Y sign -f "$RUNNER_TEMP/sign" -n open-thymus-kernel "$RUNNER_TEMP/kernel"
+          echo "open-thymus-kernel $(cat "$RUNNER_TEMP/sign.pub")" > "$RUNNER_TEMP/signers"
+          export THYMUS_KERNEL_BINARY="$RUNNER_TEMP/kernel"
+          export THYMUS_KERNEL_SIGNATURE="$RUNNER_TEMP/kernel.sig"
+          export THYMUS_KERNEL_ALLOWED_SIGNERS="$RUNNER_TEMP/signers"
+          python -m unittest discover -s tests -v

@@ -1,0 +1,5 @@
+{
+  "target": {"name": "synthetic-canary", "type": "library", "fixture": "canary.json"},
+  "thymus": {"immunity_passes_required": 3, "immunity_decay_builds": 10, "immunity_decay_days": 30, "energy_budget_seconds": 300, "max_checks": 100},
+  "scanning": {"llm_enabled": false}
+}

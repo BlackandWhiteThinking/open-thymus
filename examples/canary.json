@@ -1,0 +1,10 @@
+{
+  "controls": {
+    "tenant_isolation": false,
+    "authentication": true,
+    "release_authority": true,
+    "audit_required": true
+  },
+  "monitoring": true,
+  "telemetry_available": true
+}

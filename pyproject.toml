@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-thymus"
+version = "0.1.0"
+description = "Local-first continuous defensive control verification"
+requires-python = ">=3.10"
+dependencies = []
+license = {file = "LICENSE"}
+
+[project.scripts]
+thymus = "thymus.cli:main"
+
+[tool.setuptools]
+packages = ["thymus"]

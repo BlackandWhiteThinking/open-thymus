@@ -1,0 +1,2 @@
+# Reddit draft
+I’m building OPEN-THYMUS, a local-first control verification prototype. It currently verifies prevention and correlated detection in synthetic contracts, tracks evidence across builds and proposes signed fixture repairs. I would like feedback on the evidence contract, failure semantics, and useful next integrations. It supports owner-authored CI evidence; it does not perform active scanning. Repository: https://github.com/BlackandWhiteThinking/open-thymus
