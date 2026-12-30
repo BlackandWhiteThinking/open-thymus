@@ -160,3 +160,25 @@ def test_adapter_build_command_per_variant():
         assert prof.target_flag in cmd
         if name == "global":
             assert "/opt/artex/detections" in cmd
+
+
+def test_target_url_validation_blocks_ssrf_tricks():
+    from open_thymus.offensive.artex_adapter import validate_target_url
+    import pytest
+    ok = ["https://example.com", "http://sub.example.com:8080/path", "127.0.0.1"]
+    for t in ok:
+        validate_target_url(t)  # must not raise
+    bad = ["file:///etc/passwd", "https://user:pw@example.com",
+           "gopher://internal:11211", "not a url at all://x"]
+    for t in bad:
+        try:
+            validate_target_url(t)
+            assert False, f"should have rejected {t}"
+        except ValueError:
+            pass
+
+
+def test_external_variant_bridges_registered():
+    from open_thymus.offensive.artex_variants import VARIANTS
+    assert "pentagi" in VARIANTS and "strix" in VARIANTS
+    assert VARIANTS["strix"].output_format == "sarif"

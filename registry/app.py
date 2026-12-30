@@ -32,6 +32,8 @@ MAX_BODY_BYTES = int(os.environ.get("THYMUS_REGISTRY_MAX_BODY", str(64 * 1024)))
 RATE_LIMIT_PER_MIN = int(os.environ.get("THYMUS_REGISTRY_RATE_LIMIT", "120"))
 REPORT_QUORUM = int(os.environ.get("THYMUS_REGISTRY_REPORT_QUORUM", "3"))
 MIN_CONFIDENCE = float(os.environ.get("THYMUS_REGISTRY_MIN_CONFIDENCE", "0.05"))
+TRUSTED_PROXY = os.environ.get("THYMUS_REGISTRY_TRUSTED_PROXY", "").strip() == "1"
+ADMIN_TOKEN = os.environ.get("THYMUS_REGISTRY_ADMIN_TOKEN", "")
 
 NODE_ID_RE = re.compile(r"^thymus-[0-9a-f]{6,64}$")
 HEX_RE = re.compile(r"^[0-9a-f]+$")
@@ -59,6 +61,16 @@ def verify_ed25519(public_key_hex: str, message: bytes, signature_hex: str) -> b
         return True
     except Exception:
         return False
+
+
+def client_ip(request: Request) -> str:
+    """Best-effort client IP. X-Forwarded-For is honored ONLY when the
+    operator declares (via env) that a trusted reverse proxy fronts us."""
+    if TRUSTED_PROXY:
+        fwd = request.headers.get("x-forwarded-for", "")
+        if fwd:
+            return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
 
 
 def _sha256_hex(b: bytes) -> str:
@@ -293,12 +305,6 @@ def create_app(repo: Optional[Repository] = None) -> FastAPI:
     store = repo or Repository()
     limiter = RateLimiter(RATE_LIMIT_PER_MIN)
 
-    def client_ip(request: Request) -> str:
-        fwd = request.headers.get("x-forwarded-for", "")
-        if fwd:
-            return fwd.split(",")[0].strip()
-        return request.client.host if request.client else "?"
-
     def guard(bucket_key: str):
         if not limiter.allow(bucket_key):
             raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -317,6 +323,29 @@ def create_app(repo: Optional[Repository] = None) -> FastAPI:
     @app.get("/stats")
     def stats():
         return store.stats()
+
+    @app.post("/admin/backup")
+    def backup(request: Request):
+        """Snapshot the live DB to a timestamped file (safe with WAL mode).
+
+        Guarded by THYMUS_REGISTRY_ADMIN_TOKEN; if unset, disabled (403) so a
+        forgotten env var fails closed, not open.
+        """
+        if not ADMIN_TOKEN:
+            raise HTTPException(status_code=403, detail="Backups disabled (no admin token set)")
+        if request.headers.get("x-admin-token", "") != ADMIN_TOKEN:
+            raise HTTPException(status_code=403, detail="Bad admin token")
+        import shutil
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        dest = f"{DB_PATH}.bak-{stamp}"
+        src = sqlite3.connect(DB_PATH)
+        dst = sqlite3.connect(dest)
+        try:
+            with dst:
+                src.backup(dst)
+        finally:
+            src.close(); dst.close()
+        return {"ok": True, "path": dest}
 
     @app.post("/antibodies", status_code=201)
     async def publish_antibody(request: Request):

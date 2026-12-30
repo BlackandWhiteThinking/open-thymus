@@ -96,6 +96,21 @@ VARIANTS: Dict[str, InvocationProfile] = {
         output_format="sarif",
         license_note="failsafe-security/artex audit edition.",
     ),
+    # --- Evaluated external platforms (supply-chain vetted 2026-12; see docs/VENDOR_NOTES.md) ---
+    "pentagi": InvocationProfile(
+        variant="pentagi",
+        binaries=["pentagi", "pentagi-cli"],
+        skill_dir=None,
+        output_format="json",
+        license_note="vxcontrol/pentagi (MIT source + usage agreement). Docker-first; CLI bridge only if installed.",
+    ),
+    "strix": InvocationProfile(
+        variant="strix",
+        binaries=["strix"],
+        skill_dir=None,
+        output_format="sarif",
+        license_note="usestrix/strix (Apache-2.0). Actively mutates state — authorized lab/staging ONLY.",
+    ),
     "generic": InvocationProfile(
         variant="generic",
         binaries=["artex"],

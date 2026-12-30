@@ -8,6 +8,11 @@ services:
     environment:
       THYMUS_REGISTRY_RATE_LIMIT: "120"
       THYMUS_REGISTRY_REPORT_QUORUM: "3"
+      # Set to "1" ONLY when nginx/traefik/cloud LB fronts this service,
+      # otherwise X-Forwarded-For is spoofable and rate limits can be evaded.
+      THYMUS_REGISTRY_TRUSTED_PROXY: "${TRUSTED_PROXY:-0}"
+      # Enables POST /admin/backup; leave empty to keep backups disabled.
+      THYMUS_REGISTRY_ADMIN_TOKEN: "${REGISTRY_ADMIN_TOKEN:-}"
     volumes:
       - registry-data:/var/lib/thymus
     restart: unless-stopped

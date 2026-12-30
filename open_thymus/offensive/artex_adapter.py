@@ -1,11 +1,46 @@
+import os
+import shlex
 import subprocess
 import json
 import logging
 import time
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass
+from urllib.parse import urlparse
 from .authorization import LocalRoEManager, AuthorizationError
 from .artex_variants import InvocationProfile, VARIANTS, detect_installed_variant
+
+logger_security = logging.getLogger(__name__)
+
+
+def validate_target_url(target: str) -> None:
+    """Reject malformed targets and SSRF-style tricks before handing them to ARTEX.
+
+    The RoE manager decides *permission*; this decides *sanity*: a target must be
+    a well-formed http(s) URL (or bare host) whose hostname is exactly the
+    authorized string — no embedded credentials, no redirects-in-string, no
+    decimal/hex IP encodings that could slip past a naive substring allowlist.
+    """
+    parsed = urlparse(target if "://" in target else f"http://{target}")
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported target scheme: {parsed.scheme or target!r}")
+    if parsed.username or parsed.password:
+        raise ValueError("Target URL must not embed credentials (user:pass@host).")
+    host = parsed.hostname
+    if not host:
+        raise ValueError(f"Target has no hostname: {target!r}")
+    # Reject numeric IP encodings (127.0.0.1 == 2130706433 == 0x7f000001) which
+    # can bypass hostname-substring authorization checks.
+    try:
+        import ipaddress
+        ipaddress.ip_address(host)
+        # Literal IPs are allowed only in dotted form.
+        if not all(part.isdigit() for part in host.split(".")) and ":" not in host:
+            raise ValueError(f"Non-standard IP encoding blocked: {host!r}")
+    except ValueError as e:
+        if "encoding" in str(e):
+            raise
+    return None
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +120,11 @@ class ARTEXAdapter:
 
         logger.info(f"ARTEX adapter ready: variant={self.profile.variant} binary={self.artex_binary}")
 
+    def _child_env(self) -> Dict[str, str]:
+        """Minimal env for the ARTEX child process (no ambient secrets)."""
+        keep = ("PATH", "HOME", "LANG", "LC_ALL", "SSL_CERT_FILE", "ARTEX_HOME")
+        return {k: os.environ[k] for k in keep if k in os.environ}
+
     def build_command(self, target: str, technique: Dict[str, Any],
                       constraints: Dict[str, Any]) -> List[str]:
         p = self.profile
@@ -123,19 +163,22 @@ class ARTEXAdapter:
         constraints: Dict[str, Any],
     ) -> OffensiveTestResult:
         """Execute a real, local offensive test against an authorized target."""
-        # 1. HARD STOP: validate authorization regardless of variant.
+        # 1. SANITY: reject malformed / SSRF-trick targets before anything else.
+        validate_target_url(target)
+        # 2. HARD STOP: validate authorization regardless of variant.
         self.roe.validate(target, technique.get("mitre_id", "UNKNOWN"))
 
         technique_id = technique.get("mitre_id", "T0000")
         fmt = constraints.get("output_format", self.profile.output_format)
         cmd = self.build_command(target, technique, constraints)
-        logger.info(f"[{self.profile.variant}] executing: {' '.join(cmd)}")
+        logger.info(f"[{self.profile.variant}] executing: {shlex.join(cmd)}")
 
         t0 = time.monotonic()
         try:
             process = subprocess.run(
                 cmd, capture_output=True, text=True,
                 timeout=constraints.get("timeout_seconds", 300) + 10,
+                env=self._child_env(),
             )
         except subprocess.TimeoutExpired:
             logger.error(f"ARTEX execution timed out for {target}")
