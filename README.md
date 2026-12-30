@@ -123,10 +123,53 @@ pytest
 - [ ] LLM-generated antibodies (local model integration for patch generation)
 - [x] Herd-network client: Ed25519-signed antibodies, signature verification,
       reputation ranking, confirmation feedback, offline outbox/inbox
-- [ ] Public herd-immunity registry server (reference implementation)
+- [x] Public herd-immunity registry server (`registry/` — FastAPI + SQLite)
 - [ ] Detection-rule export (Sigma / Snort / WAF rules)
 - [ ] CI integration ("immune tests" run on every deploy)
 - [ ] Narrative/perception-layer vectors (second-order failure simulation)
+
+## Running the registry (global network hub)
+
+The reference registry lives in `registry/` and speaks exactly the API that
+`open_thymus.imunity.herd_network.GlobalImmuneNetwork` expects:
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /antibodies` | Publish a signed antibody (403 on bad signature, dedup by content hash) |
+| `GET /antibodies?limit=&technique=&stack=` | Reputation-ranked feed (`confidence * (1+confirmed_by)`) |
+| `POST /confirmations` | Signed "this fix worked for me" vote — counted once per node |
+| `POST /antibodies/{hash}/report` | Flag a bad/poisoned antibody; quorum of 3 quarantines it |
+| `GET /stats`, `GET /healthz` | Ops |
+
+**Local / bare metal:**
+
+```bash
+pip install -r requirements.txt
+uvicorn registry.app:app --host 0.0.0.0 --port 8080
+```
+
+**Docker:**
+
+```bash
+docker compose -f registry/docker-compose.yml up -d --build
+```
+
+Config via env vars: `THYMUS_REGISTRY_DB` (SQLite path), `THYMUS_REGISTRY_MAX_BODY`,
+`THYMUS_REGISTRY_RATE_LIMIT` (per minute/key), `THYMUS_REGISTRY_REPORT_QUORUM`,
+`THYMUS_REGISTRY_MIN_CONFIDENCE`.
+
+Then point your nodes at it in `config/settings.json`:
+
+```json
+{ "herd_network": { "registry_url": "http://your-host:8080", "telemetry_enabled": true } }
+```
+
+Trust model: the registry never needs your private key — antibodies are verified
+against the contributor's own Ed25519 key, node_id↔key bindings prevent
+impersonation, confirmations are single-count per node and signature-checked,
+and quarantine requires a quorum of distinct reporting keys. Run it behind TLS
+(any reverse proxy) in production; the client transport is plain HTTPS JSON so
+swapping to IPFS/libp2p later touches only `herd_network.py`.
 
 ## License
 

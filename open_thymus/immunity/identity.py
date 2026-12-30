@@ -63,7 +63,10 @@ class NodeIdentity:
         self.node_id = "thymus-" + pub_raw.hex()[:16]
 
         os.makedirs(os.path.dirname(self.key_path) or ".", exist_ok=True)
-        with open(self.key_path, "w") as f:
+        # Create with 0600 from the start so the private key is never briefly
+        # readable by other users (O_CREAT|O_EXCL + fdopen keeps it atomic).
+        fd = os.open(self.key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(
                 {
                     "node_id": self.node_id,
@@ -73,10 +76,6 @@ class NodeIdentity:
                 f,
                 indent=2,
             )
-        try:
-            os.chmod(self.key_path, 0o600)
-        except OSError:
-            pass
         logger.info(f"Generated new node identity: {self.node_id}")
 
     # ------------------------------------------------------------------ #

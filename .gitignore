@@ -10,3 +10,7 @@ dist/
 .venv/
 venv/
 .env
+data/registry.db*
+*.db
+*.db-wal
+*.db-shm
