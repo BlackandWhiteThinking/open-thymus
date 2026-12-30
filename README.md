@@ -225,3 +225,22 @@ Key properties:
 
 Tests covering the loop: `tests/test_integration.py::test_broadcast_disabled_keeps_data_local`,
 `::test_fetch_verifies_signatures_and_ranks`, `::test_reputation_prefers_confirmed_fixes`.
+
+## ARTEX variation wiring (offensive engine)
+
+OPEN-THYMUS drives **every known public ARTEX variation**, not just one binary interface:
+
+| Variant | Source | Wired capabilities |
+|---|---|---|
+| `upstream` | Autumn-27/ARTEX line | skill packs (`skills/*/SKILL.md`) |
+| `maintained` | RuoJi6/ARTEX (original-dev continuation) | skill packs |
+| `backup` | Hinln/ARTEX v0.3.15 (AGPL-3.0) | skill packs |
+| `global` | jiwoochris/artex-global | skill packs **+ detections tree** (Sigma, Suricata, MISP/CSV indicators, ATT&CK navigator layer → auto-ingested as baseline antibodies) |
+| `community` | BaaRai/ARTEX fork line | skill packs + nuclei/bbot flags |
+| `audit` | failsafe-security/artex | exploit-proof mode, SARIF output parsing |
+| `generic` | any artex-compatible binary | legacy CLI contract |
+
+- `open_thymus/offensive/artex_variants.py` — variant catalog & auto-detection (probe installed binaries, or pin via `artex_variant` in config; `"auto"` = probe).
+- `open_thymus/offensive/skill_packs.py` — parses each variant's `skills/<name>/SKILL.md` into schedulable techniques (23 packs mirrored in `data/artex_skills.json`: api-recon, nuclei-scan, ghidra, edr-bypass-re, cloud-k8s-audit, ai-app-security, homoglyph, electron-fuses, …), merged with threat-intel feeds per cycle.
+- `open_thymus/offensive/detection_feed.py` — converts the global edition's detection rules into herd-network-ready antibodies.
+- `open_thymus/offensive/artex_adapter.py` — variant-aware command building + JSON/SARIF/text output parsing. **RoE hard-stop applies to every variant.**

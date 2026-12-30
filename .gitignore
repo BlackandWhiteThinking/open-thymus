@@ -2,7 +2,8 @@ __pycache__/
 *.py[cod]
 config/settings.json
 config/roe.json
-data/
+data/*
+!data/artex_skills.json
 .pytest_cache/
 *.egg-info/
 build/
@@ -10,7 +11,6 @@ dist/
 .venv/
 venv/
 .env
-data/registry.db*
 *.db
 *.db-wal
 *.db-shm

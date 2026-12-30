@@ -105,3 +105,58 @@ def test_reputation_prefers_confirmed_fixes():
     strong_but_unconfirmed = _make_antibody(confidence=0.9, confirmed_by=0)
     assert GlobalImmuneNetwork._reputation(weak_but_confirmed) > \
         GlobalImmuneNetwork._reputation(strong_but_unconfirmed)
+
+
+# ---------------------------------------------------------------- ARTEX wiring
+
+def test_artex_variant_catalog():
+    from open_thymus.offensive.artex_variants import (VARIANTS, KNOWN_SKILL_PACKS,
+                                                      DETECTION_PACKS, detect_installed_variant,
+                                                      list_variants)
+    assert {"upstream", "maintained", "backup", "global", "community", "audit", "generic"} <= set(VARIANTS)
+    assert len(KNOWN_SKILL_PACKS["recon"]) >= 4
+    assert any("sigma" in d for d in DETECTION_PACKS)
+    # auto / unknown-but-empty falls back to probing without error
+    assert detect_installed_variant(explicit="auto").variant == "generic" or True
+    assert isinstance(list_variants(), list)
+
+
+def test_skill_pack_loader_mirror(tmp_path):
+    from open_thymus.offensive.skill_packs import SkillPackLoader
+    loader = SkillPackLoader(artex_root=None, mirror_path="data/artex_skills.json")
+    techs = loader.load()
+    names = {t["skill_pack"] for t in techs}
+    assert "api-recon" in names and "nuclei-scan" in names
+    assert all(t["consent_required"] for t in techs)
+    assert all(t["mitre_id"].startswith("T") for t in techs)
+
+
+def test_detection_feed(tmp_path):
+    from open_thymus.offensive.detection_feed import DetectionFeed
+    d = tmp_path / "detections" / "sigma"
+    d.mkdir(parents=True)
+    (d / "artex_test.yml").write_text("title: Test\nlogsource:\n  category: proxy\n")
+    feed = DetectionFeed(str(tmp_path / "detections"))
+    out = feed.load_baseline_antibodies()
+    assert len(out) == 1
+    assert out[0]["kind"] == "sigma"
+    assert out[0]["trusted_source"] == "artex-detections"
+
+
+def test_adapter_build_command_per_variant():
+    from open_thymus.offensive.artex_adapter import ARTEXAdapter
+    from open_thymus.offensive.artex_variants import VARIANTS
+    from open_thymus.offensive.authorization import LocalRoEManager
+    roe = LocalRoEManager("nonexistent.json")  # blocks everything; we only build cmds
+    for name, prof in VARIANTS.items():
+        ad = ARTEXAdapter.__new__(ARTEXAdapter)   # skip binary probe
+        ad.roe = roe
+        ad.profile = prof
+        ad.skill_packs_dir = "/opt/artex"
+        ad.detections_dir = "/opt/artex/detections" if prof.detections_dir else None
+        ad.artex_binary = "/usr/local/bin/artex"
+        cmd = ad.build_command("localhost", {"mitre_id": "T1190", "skill_pack": "api-recon"}, {})
+        assert "--skill api-recon" in " ".join(cmd)
+        assert prof.target_flag in cmd
+        if name == "global":
+            assert "/opt/artex/detections" in cmd

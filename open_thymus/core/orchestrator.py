@@ -1,11 +1,15 @@
 import asyncio
 import hashlib
 import logging
+from pathlib import Path
 from typing import List, Dict, Any
 from datetime import datetime
 
 from ..offensive.authorization import LocalRoEManager
 from ..offensive.artex_adapter import ARTEXAdapter
+from ..offensive.artex_variants import detect_installed_variant, VARIANTS
+from ..offensive.skill_packs import SkillPackLoader
+from ..offensive.detection_feed import DetectionFeed
 from ..offensive.security_txt_scanner import SecurityTxtScanner
 from ..immunity.antibody import Antibody
 from ..immunity.herd_network import GlobalImmuneNetwork
@@ -31,11 +35,36 @@ class OPENThymusOrchestrator:
         self.intelligence = ThreatIntelligenceFeed(self.config.get("intel_sources", []))
         self.herd_network = GlobalImmuneNetwork(self.config.get("herd_network", {}))
         
-        # Initialize offensive adapter if enabled
+        # Initialize offensive adapter if enabled.
+        # Variant-aware: auto-detects which ARTEX variation is installed
+        # (upstream/maintained/backup/global/community/audit) or honors
+        # config "artex_variant" to pin one explicitly.
         self.offensive_enabled = self.config.get("offensive_enabled", False)
+        self.profile = detect_installed_variant(
+            explicit=self.config.get("artex_variant"),
+            search_paths=self.config.get("artex_search_paths"),
+        )
+        self.skill_loader = SkillPackLoader(
+            artex_root=self.config.get("artex_root"),
+            mirror_path=self.config.get("artex_skill_mirror", "data/artex_skills.json"),
+        )
+        self.detection_feed = DetectionFeed(
+            detections_dir=self.config.get("artex_detections_dir")
+            or (str(Path(self.config["artex_root"]) / "detections")
+                if self.config.get("artex_root") else None)
+        )
         if self.offensive_enabled:
-            artex_path = self.config.get("artex_binary_path", "/usr/local/bin/artex")
-            self.executor = ARTEXAdapter(artex_path, self.roe_manager)
+            try:
+                self.executor = ARTEXAdapter(
+                    artex_binary_path=self.config.get("artex_binary_path"),
+                    roe_manager=self.roe_manager,
+                    profile=self.profile,
+                    skill_packs_dir=self.config.get("artex_root"),
+                    detections_dir=self.config.get("artex_detections_dir"),
+                )
+            except FileNotFoundError as e:
+                logger.error(f"Offensive mode enabled but no ARTEX found: {e}")
+                self.executor = None
         else:
             self.executor = None
             
@@ -68,7 +97,24 @@ class OPENThymusOrchestrator:
         
         # Fetch latest threat intelligence
         threats = await self.intelligence.fetch_latest_threats()
-        logger.info(f"Loaded {len(threats)} active threats")
+
+        # Merge in every ARTEX variation's skill packs (api-recon, nuclei-scan,
+        # ghidra, cloud-k8s-audit, ...). Dedup by mitre_id/skill_pack so the
+        # same technique isn't run twice.
+        seen_keys = {(t.get("mitre_id"), t.get("skill_pack")) for t in threats}
+        try:
+            pack_techniques = self.skill_loader.load()
+        except Exception as e:
+            logger.warning(f"Skill-pack loading failed (continuing with feed only): {e}")
+            pack_techniques = []
+        for pt in pack_techniques:
+            key = (pt.get("mitre_id"), pt.get("skill_pack"))
+            if key not in seen_keys:
+                threats.append(pt)
+                seen_keys.add(key)
+        logger.info(f"Loaded {len(threats)} active techniques "
+                    f"({len(pack_techniques)} from ARTEX skill packs, "
+                    f"variant={self.profile.variant})")
         
         for target in targets:
             logger.info(f"Testing target: {target}")
@@ -155,7 +201,26 @@ class OPENThymusOrchestrator:
         
         # Fetch latest antibodies from the network
         antibodies = await self.herd_network.fetch_latest_antibodies()
-        logger.info(f"Received {len(antibodies)} antibodies from herd network")
+
+        # Merge ARTEX-global detection packs (Sigma/Suricata/MISP) as baseline
+        # antibodies — defense content shipped by the offensive ecosystem.
+        try:
+            baseline = self.detection_feed.load_baseline_antibodies()
+            have = {getattr(a, "vulnerability_signature", None) for a in antibodies}
+            for b in baseline:
+                if b["vulnerability_signature"] not in have:
+                    antibodies.append(Antibody(
+                        vulnerability_signature=b["vulnerability_signature"],
+                        patch_payload=b["patch_payload"],
+                        source_hash="artex-detections",
+                        confidence=b["confidence"],
+                        technique_id=b["technique_id"],
+                        stack_fingerprint="",
+                    ))
+        except Exception as e:
+            logger.warning(f"Detection-feed loading failed (herd-only): {e}")
+
+        logger.info(f"Received {len(antibodies)} antibodies from herd network + ARTEX detections")
         
         # Check local stack against each antibody
         local_stack = await self._scan_local_stack()
