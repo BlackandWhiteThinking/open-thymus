@@ -12,7 +12,11 @@
   
   "herd_network": {
     "registry_url": "https://open-thymus-registry.example.com",
-    "node_id": "local_node_001"
+    "telemetry_enabled": false,
+    "min_confidence": 0.3,
+    "identity_path": "data/node_identity.json",
+    "outbox_path": "data/herd_outbox.jsonl",
+    "inbox_path": "data/herd_inbox.jsonl"
   },
   
   "safety_constraints": {

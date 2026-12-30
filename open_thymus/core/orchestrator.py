@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 from typing import List, Dict, Any
 from datetime import datetime
@@ -105,29 +106,52 @@ class OPENThymusOrchestrator:
         logger.info("Preemptive cycle complete")
     
     async def _generate_antibody(self, target: str, threat: Dict[str, Any], result) -> Antibody:
-        """Generate a defensive antibody from a successful breach."""
+        """Generate a defensive antibody from a successful breach.
+
+        Only shareable, anonymized signals go into the record — never raw
+        evidence or identifying target data. The stack fingerprint is what
+        lets OTHER nodes self-match ("is this me?") without learning who
+        was breached.
+        """
         # This would integrate with your LLM or rule-based patch generator
         # For now, return a placeholder
         return Antibody(
-            vulnerability_signature=f"{target}:{threat.get('mitre_id')}",
+            vulnerability_signature=f"{threat.get('mitre_id')}:{hashlib.sha256(target.encode()).hexdigest()[:12]}",
             patch_payload=f"# Patch for {threat.get('mitre_id')}\n# TODO: Generate actual patch",
             source_hash="local_generation",
-            confidence=result.confidence
+            confidence=result.confidence,
+            technique_id=threat.get("mitre_id", ""),
+            stack_fingerprint=threat.get("stack_fingerprint", "") or await self._fingerprint_stack(target),
         )
+
+    async def _fingerprint_stack(self, target: str) -> str:
+        """Anonymized software profile of a target (e.g. 'nginx/1.24|openssl/3.0')."""
+        # Placeholder: real implementation enumerates services/versions locally.
+        return ""
     
     async def _apply_patch(self, target: str, antibody: Antibody):
         """Apply the defensive patch to the target."""
         logger.info(f"Applying patch to {target}: {antibody.vulnerability_signature}")
-        # This would integrate with your deployment/patching system
-        # For now, just log it
-        pass
+        # This would integrate with your deployment/patching system.
+        # Return True only when the patch verifiably took effect; the herd
+        # network uses that signal as a confirmation (or not) for reputation.
+        return False
     
     async def run_herd_immunity_cycle(self):
         """
         MODE 2: HERD IMMUNITY
         Receive antibodies from the global network and preemptively patch.
+
+        This closes the collective-improvement loop:
+          - retry any contributions queued while offline (flush_outbox)
+          - pull reputation-ranked, signature-verified antibodies
+          - apply matching fixes locally
+          - report confirmations back so good fixes rise and bad ones die
         """
         logger.info("Starting herd immunity cycle")
+
+        # Retry publishing anything we discovered while previously offline.
+        await self.herd_network.flush_outbox()
         
         # Fetch latest antibodies from the network
         antibodies = await self.herd_network.fetch_latest_antibodies()
@@ -139,7 +163,9 @@ class OPENThymusOrchestrator:
         for antibody in antibodies:
             if await self._is_vulnerable(local_stack, antibody.vulnerability_signature):
                 logger.warning(f"VULNERABLE TO: {antibody.vulnerability_signature}")
-                await self._apply_patch("local", antibody)
+                applied = await self._apply_patch("local", antibody)
+                # Feedback INTO the swarm: did their fix actually work here?
+                await self.herd_network.confirm_antibody(antibody, fixed=bool(applied))
             else:
                 logger.info(f"Already immune to: {antibody.vulnerability_signature}")
         

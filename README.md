@@ -51,7 +51,10 @@ open_thymus/
 1. **Local Preemption** — aggressively attack *your own* infrastructure with the
    latest known techniques, auto-generate an antibody on every successful breach,
    store it in immune memory, and apply the fix.
-2. **Herd Immunity** — pull antibodies discovered by every other node in the
+2. **Herd Immunity (collective improvement)** — every install that attacks its
+   own systems feeds signed, anonymized fixes back into the swarm; each node
+   pulls the reputation-ranked "latest and greatest" and gets stronger over time
+   (see [The Feedback Loop](#the-feedback-loop))
    network and preemptively patch your stack against weaknesses you haven't
    found yet. Every new user makes the entire network stronger.
 3. **Opt-In Sweeping** — scan external domains **only** if they publish a
@@ -118,7 +121,9 @@ pytest
 - [x] V1 skeleton: three-mode orchestrator, RoE hard-stop, local ARTEX adapter,
       security.txt consent scanner, immune memory, herd-network client
 - [ ] LLM-generated antibodies (local model integration for patch generation)
-- [ ] Public herd-immunity registry (reference implementation + signing)
+- [x] Herd-network client: Ed25519-signed antibodies, signature verification,
+      reputation ranking, confirmation feedback, offline outbox/inbox
+- [ ] Public herd-immunity registry server (reference implementation)
 - [ ] Detection-rule export (Sigma / Snort / WAF rules)
 - [ ] CI integration ("immune tests" run on every deploy)
 - [ ] Narrative/perception-layer vectors (second-order failure simulation)
@@ -126,3 +131,54 @@ pytest
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+
+---
+
+## The Feedback Loop
+
+*"Each person that installs it and begins attacking their own systems with the
+latest and greatest attacks feeds back into our code and makes it even better."*
+
+That loop is now implemented in `immunity/`:
+
+```
+ your node                          global herd registry
+ ─────────                          ────────────────────
+ breach your own system              rank antibodies by
+        │                            reputation (confirmed_by)
+        ▼                                   ▲
+ generate Antibody ── sign (Ed25519) ──► publish SIGNED antibody
+ (technique id +                          (technique + anonymized
+  stack fingerprint)                       stack fingerprint only)
+        │                                   │
+ apply patch locally ◄── pull ◄─────────────┘  other nodes preemptively
+        │                                    patch themselves
+        ▼
+ POST confirmation: "their fix worked on my stack"  ──► good fixes rise,
+                                                       bad ones get ignored
+```
+
+Key properties:
+
+- **Opt-in contribution.** `herd_network.telemetry_enabled` defaults to
+  `false`. With it off, discoveries are still *signed* and queued to a local
+  outbox (`data/herd_outbox.jsonl`) — nothing leaves the machine until you say so.
+- **Nothing sensitive is ever shared.** Antibodies carry MITRE technique IDs,
+  remediation text, and an anonymized stack fingerprint — never target names,
+  raw evidence, or exploit payloads against third parties.
+- **Tamper-proof attribution.** Each install generates its own Ed25519 keypair
+  (`data/node_identity.json`). Every antibody is signed; nodes drop anything
+  whose signature doesn't verify. Reputation is tied to keys, making poisoning
+  of the feed expensive and attributable.
+- **Survival of the fittest fixes.** When a node applies a peer's antibody and
+  verifies it fixed the weakness, it posts a confirmation. Ranking is
+  `confidence × (1 + confirmed_by)` — a modestly-confident fix proven across
+  many real environments outranks a self-hyped one. This is how "the latest and
+  greatest" emerges from the swarm rather than from any single vendor.
+- **Works offline / air-gapped.** Unreachable registry → contributions queue in
+  the outbox and flush on the next cycle; a curated `inbox.jsonl` (e.g. a seed
+  feed you distribute via git/IPFS) merges in alongside registry results.
+
+Tests covering the loop: `tests/test_integration.py::test_broadcast_disabled_keeps_data_local`,
+`::test_fetch_verifies_signatures_and_ranks`, `::test_reputation_prefers_confirmed_fixes`.
