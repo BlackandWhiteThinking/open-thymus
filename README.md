@@ -244,3 +244,15 @@ OPEN-THYMUS drives **every known public ARTEX variation**, not just one binary i
 - `open_thymus/offensive/skill_packs.py` — parses each variant's `skills/<name>/SKILL.md` into schedulable techniques (23 packs mirrored in `data/artex_skills.json`: api-recon, nuclei-scan, ghidra, edr-bypass-re, cloud-k8s-audit, ai-app-security, homoglyph, electron-fuses, …), merged with threat-intel feeds per cycle.
 - `open_thymus/offensive/detection_feed.py` — converts the global edition's detection rules into herd-network-ready antibodies.
 - `open_thymus/offensive/artex_adapter.py` — variant-aware command building + JSON/SARIF/text output parsing. **RoE hard-stop applies to every variant.**
+
+## Always-on mode (continuous purple team)
+
+```bash
+python main.py --mode daemon --targets @config/targets.txt --interval 21600
+```
+
+The daemon runs the full cycle (preempt → herd immunity → opt-in sweep) forever,
+with exponential backoff on failures (5-minute floor), jittered scheduling,
+`SIGHUP` to hot-reload config/RoE (`systemctl reload open-thymus`), and clean
+shutdown on `SIGTERM`. A hardened systemd unit is provided at
+`config/open-thymus.service` (no-new-privileges, sandboxed paths, resource caps).

@@ -13,6 +13,7 @@ import asyncio
 import argparse
 import logging
 from open_thymus.core import OPENThymusOrchestrator
+from open_thymus.core.scheduler import DaemonScheduler
 
 # Configure logging
 logging.basicConfig(
@@ -23,8 +24,10 @@ logger = logging.getLogger(__name__)
 
 async def main():
     parser = argparse.ArgumentParser(description='OPEN-THYMUS Adaptive Immune System')
-    parser.add_argument('--mode', choices=['preemptive', 'herd', 'sweep', 'full'], 
-                       default='full', help='Execution mode')
+    parser.add_argument('--mode', choices=['preemptive', 'herd', 'sweep', 'full', 'daemon'], 
+                       default='full', help='Execution mode (daemon = always-on purple team)')
+    parser.add_argument('--interval', type=int, default=None,
+                       help='Daemon cycle interval in seconds (default: config or 21600)')
     parser.add_argument('--targets', type=str, default='', 
                        help='Comma-separated list of local targets to test')
     parser.add_argument('--domains', type=str, default='', 
@@ -34,9 +37,20 @@ async def main():
     
     args = parser.parse_args()
     
-    # Parse comma-separated lists
-    local_targets = [t.strip() for t in args.targets.split(',') if t.strip()]
-    external_domains = [d.strip() for d in args.domains.split(',') if d.strip()]
+    def _parse_list(value: str):
+        """Comma-separated list, or '@path' / '@file:path' to read one-per-line."""
+        value = value.strip()
+        if value.startswith("@"):
+            path = value[1:]
+            if path.startswith("file:"):
+                path = path[5:]
+            with open(path) as fh:
+                return [l.strip() for l in fh
+                        if l.strip() and not l.strip().startswith("#")]
+        return [t.strip() for t in value.split(',') if t.strip()]
+
+    local_targets = _parse_list(args.targets)
+    external_domains = _parse_list(args.domains)
     
     # Initialize orchestrator
     orchestrator = OPENThymusOrchestrator(config_path=args.config)
@@ -59,6 +73,17 @@ async def main():
     
     elif args.mode == 'full':
         await orchestrator.run_full_cycle(local_targets, external_domains)
+
+    elif args.mode == 'daemon':
+        interval = args.interval or orchestrator.config.get(
+            "daemon_interval_seconds", 6 * 3600)
+        scheduler = DaemonScheduler(
+            orchestrator,
+            interval_seconds=interval,
+            local_targets=local_targets,
+            external_domains=external_domains,
+        )
+        await scheduler.run_forever()
 
 if __name__ == '__main__':
     asyncio.run(main())

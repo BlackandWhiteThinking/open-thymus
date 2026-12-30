@@ -1,4 +1,5 @@
 import os
+import json
 import pytest
 import asyncio
 from open_thymus.core import OPENThymusOrchestrator
@@ -182,3 +183,45 @@ def test_external_variant_bridges_registered():
     from open_thymus.offensive.artex_variants import VARIANTS
     assert "pentagi" in VARIANTS and "strix" in VARIANTS
     assert VARIANTS["strix"].output_format == "sarif"
+
+
+def test_roe_hostname_parsing_blocks_lookalike(tmp_path):
+    """evil.example.com.attacker.tld must NOT match allowlist entry 'example.com'."""
+    from open_thymus.offensive.authorization import LocalRoEManager, AuthorizationError
+    roe = tmp_path / "roe.json"
+    roe.write_text(json.dumps({
+        "authorized": True,
+        "targets": ["example.com"],
+        "techniques": ["*"],
+    }))
+    m = LocalRoEManager(str(roe))
+    assert m.validate("https://sub.example.com/path", "T1190") is True
+    try:
+        m.validate("https://evil.example.com.attacker.tld", "T1190")
+        assert False, "lookalike host should have been blocked"
+    except AuthorizationError:
+        pass
+
+
+def test_daemon_scheduler_backoff_and_floor():
+    from open_thymus.core.scheduler import DaemonScheduler
+
+    class DummyOrchestrator:
+        config = {}
+        def __init__(self): self.calls = 0
+        async def run_full_cycle(self, t, d):
+            self.calls += 1
+            raise RuntimeError("boom")
+
+    orch = DummyOrchestrator()
+    sched = DaemonScheduler(orch, interval_seconds=1)
+    assert sched.interval == 300  # 5-minute floor enforced
+    sched.install_signal_handlers = lambda loop=None: None
+
+    async def fake_sleep(base):
+        sched._stop.set()  # exit after first (failed) cycle
+
+    sched._sleep = fake_sleep
+    import asyncio as _a
+    _a.run(sched.run_forever())
+    assert orch.calls == 1 and sched.consecutive_failures == 1

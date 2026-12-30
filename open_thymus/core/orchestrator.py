@@ -29,6 +29,7 @@ class OPENThymusOrchestrator:
     """
     
     def __init__(self, config_path: str = "config/settings.json"):
+        self._config_path = config_path
         self.config = self._load_config(config_path)
         self.roe_manager = LocalRoEManager(self.config.get("roe_file", "config/roe.json"))
         self.memory = ImmuneMemory()
@@ -290,3 +291,16 @@ class OPENThymusOrchestrator:
             await self.run_opt_in_sweep(external_domains)
         
         logger.info("=== OPEN-THYMUS FULL CYCLE COMPLETE ===")
+
+    # ------------------------------------------------------------------ #
+    # Daemon support
+    # ------------------------------------------------------------------ #
+    def reload(self):
+        """Re-read config and RoE from disk without restarting the process."""
+        self.config = self._load_config(self._config_path)
+        self.roe_manager = LocalRoEManager(
+            self.config.get("roe_file", "config/roe.json"))
+        if self.executor is not None:
+            self.executor.roe = self.roe_manager
+        self.intelligence = ThreatIntelligenceFeed(self.config.get("intel_sources", []))
+        logger.info("Orchestrator reloaded config + RoE")
