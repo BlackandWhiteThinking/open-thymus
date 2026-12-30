@@ -1,6 +1,8 @@
 import asyncio
 import hashlib
+import json
 import logging
+import re
 from pathlib import Path
 from typing import List, Dict, Any
 from datetime import datetime
@@ -15,6 +17,8 @@ from ..immunity.antibody import Antibody
 from ..immunity.herd_network import GlobalImmuneNetwork
 from .memory import ImmuneMemory
 from .intelligence import ThreatIntelligenceFeed
+from .fingerprint import StackFingerprinter
+from .remediation import RemediationEngine, PatchApplier
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +79,21 @@ class OPENThymusOrchestrator:
             self.sweeper = SecurityTxtScanner()
         else:
             self.sweeper = None
+
+        # Learning loop subsystems (real, not placeholders):
+        # fingerprinting -> vulnerability matching -> remediation -> hooks
+        fp_cfg = self.config.get("fingerprint", {})
+        self.fingerprinter = StackFingerprinter(
+            roe_manager=self.roe_manager,
+            inventory_path=fp_cfg.get("inventory_file", "config/inventory.json"),
+            probe_enabled=fp_cfg.get("probe_enabled", True),
+        )
+        self.remediation = RemediationEngine()
+        self.patcher = PatchApplier(
+            hooks_path=self.config.get("patch_hooks_file", "config/patch_hooks.json"),
+            dry_run=self.config.get("auto_apply_patches", None),
+        )
+        self._last_stack_profile: Dict[str, Any] = {"services": [], "versions": {}, "cves": []}
     
     def _load_config(self, config_path: str) -> dict:
         import json
@@ -158,31 +177,70 @@ class OPENThymusOrchestrator:
         Only shareable, anonymized signals go into the record — never raw
         evidence or identifying target data. The stack fingerprint is what
         lets OTHER nodes self-match ("is this me?") without learning who
-        was breached.
+        was breached. The patch payload itself comes from the deterministic
+        RemediationEngine knowledge base (auditable, no LLM required).
         """
-        # This would integrate with your LLM or rule-based patch generator
-        # For now, return a placeholder
+        fingerprint = threat.get("stack_fingerprint", "") or await self._fingerprint_stack(target)
+        raw_id = str(threat.get("mitre_id", ""))
+        cve_match = re.search(r"CVE-\d{4}-\d{4,7}", raw_id.upper())
+        if cve_match:
+            # KEV/CVE feed item: bind the antibody to the CVE id itself so
+            # other nodes' inventory-CVE matching (tier 1) can fire.
+            technique_id = cve_match.group(0)
+            family_rule = "T1190"   # exploited public-facing app is the KEV default class
+        else:
+            technique_id = raw_id
+            family_rule = raw_id
+        evidence_summary = json.dumps(result.evidence, sort_keys=True, default=str)[:2000] \
+            if getattr(result, "evidence", None) else ""
+        patch_payload = self.remediation.generate(family_rule, fingerprint, evidence_summary)
+        # Signature binds technique + anonymized stack — NOT the target name,
+        # so publishing cannot leak which customer/system was breached.
+        sig_seed = f"{technique_id}:{fingerprint}" if fingerprint else technique_id
         return Antibody(
-            vulnerability_signature=f"{threat.get('mitre_id')}:{hashlib.sha256(target.encode()).hexdigest()[:12]}",
-            patch_payload=f"# Patch for {threat.get('mitre_id')}\n# TODO: Generate actual patch",
+            vulnerability_signature=f"{technique_id}:{hashlib.sha256(sig_seed.encode()).hexdigest()[:12]}",
+            patch_payload=patch_payload,
             source_hash="local_generation",
             confidence=result.confidence,
-            technique_id=threat.get("mitre_id", ""),
-            stack_fingerprint=threat.get("stack_fingerprint", "") or await self._fingerprint_stack(target),
+            technique_id=technique_id,
+            stack_fingerprint=fingerprint,
         )
 
     async def _fingerprint_stack(self, target: str) -> str:
-        """Anonymized software profile of a target (e.g. 'nginx/1.24|openssl/3.0')."""
-        # Placeholder: real implementation enumerates services/versions locally.
-        return ""
+        """Anonymized software profile of a target (e.g. 'nginx/1.24|openssl/3.0').
+
+        Real implementation: merges the user-maintained inventory file with
+        passive HTTP banner probing (RoE-gated inside StackFingerprinter).
+        """
+        try:
+            profile = await self.fingerprinter.scan([target])
+            return StackFingerprinter.fingerprint_string(profile)
+        except Exception as e:
+            logger.warning(f"Stack fingerprinting failed for {target}: {e}")
+            return ""
     
     async def _apply_patch(self, target: str, antibody: Antibody):
-        """Apply the defensive patch to the target."""
+        """Apply the defensive patch to the target via configured hooks.
+
+        Safe by construction: dry-run unless auto_apply_patches=true AND
+        explicit hooks exist in config/patch_hooks.json; payloads travel on
+        stdin only (never interpolated into commands). Returns True only on
+        verified hook success — that boolean feeds herd reputation.
+        """
         logger.info(f"Applying patch to {target}: {antibody.vulnerability_signature}")
-        # This would integrate with your deployment/patching system.
-        # Return True only when the patch verifiably took effect; the herd
-        # network uses that signal as a confirmation (or not) for reputation.
-        return False
+        try:
+            applied = self.patcher.apply(antibody)
+        except Exception as e:
+            logger.error(f"Patch application errored: {e}")
+            return False
+        if applied:
+            await self.memory.store_antibody({
+                **antibody.to_dict(),
+                "applied_to": hashlib.sha256(target.encode()).hexdigest()[:12],
+                "applied_at": datetime.now().isoformat(),
+                "verified": True,
+            })
+        return applied
     
     async def run_herd_immunity_cycle(self):
         """
@@ -227,6 +285,9 @@ class OPENThymusOrchestrator:
         local_stack = await self._scan_local_stack()
         
         for antibody in antibodies:
+            # Expose the antibody's anonymized stack fingerprint to the
+            # matcher (tier 3) without leaking anything else about its origin.
+            self._pending_antibody_fp = getattr(antibody, "stack_fingerprint", "") or ""
             if await self._is_vulnerable(local_stack, antibody.vulnerability_signature):
                 logger.warning(f"VULNERABLE TO: {antibody.vulnerability_signature}")
                 applied = await self._apply_patch("local", antibody)
@@ -234,19 +295,82 @@ class OPENThymusOrchestrator:
                 await self.herd_network.confirm_antibody(antibody, fixed=bool(applied))
             else:
                 logger.info(f"Already immune to: {antibody.vulnerability_signature}")
+        self._pending_antibody_fp = ""
         
         logger.info("Herd immunity cycle complete")
     
     async def _scan_local_stack(self) -> Dict[str, Any]:
-        """Scan local infrastructure to build a stack profile."""
-        # This would enumerate services, versions, configurations
-        # For now, return a placeholder
-        return {"services": [], "versions": {}}
+        """Scan local infrastructure to build a stack profile.
+
+        Real implementation: user-maintained inventory (authoritative) merged
+        with passive banner probes of authorized targets. Result is cached on
+        the orchestrator so matching stays consistent within one cycle.
+        """
+        try:
+            targets = self.config.get("targets", []) or []
+            if callable(targets):  # defensive against odd configs
+                targets = []
+            profile = await self.fingerprinter.scan(list(targets))
+        except Exception as e:
+            logger.warning(f"Local stack scan failed (inventory-only fallback): {e}")
+            profile = self.fingerprinter.load_inventory()
+        self._last_stack_profile = profile
+        return profile
     
     async def _is_vulnerable(self, stack: Dict[str, Any], signature: str) -> bool:
-        """Check if local stack is vulnerable to a specific antibody signature."""
-        # This would match the signature against the stack profile
-        # For now, return False
+        """Check if local stack matches an antibody's vulnerability signature.
+
+        Three-tier match, cheapest first:
+          1. Declared CVE hit — inventory lists a CVE and the signature
+             embeds that CVE id.
+          2. Exact signature hash — we previously breached ourselves with the
+             same technique+stack combination (memory proves exposure).
+          3. Technique + component overlap — signature's technique applies to
+             us AND its stack_fingerprint components intersect ours; the
+             antibody is then treated as applicable guidance.
+        """
+        services = [s.lower() for s in stack.get("services", [])]
+        cves = set(stack.get("cves", []))
+        comp_names = {re.split(r"[/\s]", s, maxsplit=1)[0] for s in services}
+
+        # Tier 1: CVE-based signatures (registry feeds carry CVE ids)
+        for cve in re.findall(r"CVE-\d{4}-\d{4,7}", signature.upper()):
+            if cve in cves:
+                return True
+            # version-less inventory entry still counts as "possible match"
+            # only when explicitly flagged vulnerable_cves elsewhere; skip.
+
+        # Tier 2: our own immune memory — we were breached by this signature
+        try:
+            known = await self.memory.get_antibodies()
+            if any(a.get("vulnerability_signature") == signature and not a.get("verified")
+                   for a in known):
+                return True
+        except Exception:
+            pass
+
+        # Tier 3: technique + stack fingerprint overlap
+        parts = signature.split(":")
+        technique = parts[0].upper() if parts else ""
+        cve_in_sig = re.search(r"CVE-\d{4}-\d{4,7}", technique)
+        fp = getattr(self, "_pending_antibody_fp", "") or ""
+        sig_comps = {re.split(r"[/\s]", c.strip().lower(), maxsplit=1)[0]
+                     for c in fp.split("|") if c.strip()}
+        comp_overlap = bool(sig_comps & comp_names)
+
+        if cve_in_sig:
+            # CVE-tagged antibody: applies when our fingerprint shares a
+            # component with the reporting node (vendor/product match).
+            return comp_overlap
+        known_techniques = {"T1190", "T1110", "T1595", "T1195", "T1078"}
+        try:
+            known_techniques |= {t.get("mitre_id", "").upper()
+                                 for t in self.skill_loader.load()}
+        except Exception:
+            pass
+        if technique in known_techniques and fp:
+            return comp_overlap
+        # No fingerprint info at all: conservative false (don't spam patches)
         return False
     
     async def run_opt_in_sweep(self, domains: List[str]):
@@ -303,4 +427,14 @@ class OPENThymusOrchestrator:
         if self.executor is not None:
             self.executor.roe = self.roe_manager
         self.intelligence = ThreatIntelligenceFeed(self.config.get("intel_sources", []))
+        fp_cfg = self.config.get("fingerprint", {})
+        self.fingerprinter = StackFingerprinter(
+            roe_manager=self.roe_manager,
+            inventory_path=fp_cfg.get("inventory_file", "config/inventory.json"),
+            probe_enabled=fp_cfg.get("probe_enabled", True),
+        )
+        self.patcher = PatchApplier(
+            hooks_path=self.config.get("patch_hooks_file", "config/patch_hooks.json"),
+            dry_run=self.config.get("auto_apply_patches", None),
+        )
         logger.info("Orchestrator reloaded config + RoE")

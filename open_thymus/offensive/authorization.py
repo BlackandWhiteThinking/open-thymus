@@ -106,3 +106,12 @@ class LocalRoEManager:
             
         logger.info(f"Authorization validated for target: {target}, technique: {technique_id}")
         return True
+
+    def is_authorized(self, target: str) -> bool:
+        """Non-raising boolean form of validate() (technique-agnostic).
+        Used by passive subsystems like banner fingerprinting."""
+        try:
+            self.validate(target, technique_id="*")
+            return True
+        except AuthorizationError:
+            return False

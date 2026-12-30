@@ -23,5 +23,11 @@
   "artex_variant": "auto",
   "artex_root": "~/artex",
   "artex_detections_dir": "~/artex/detections",
-  "artex_skill_mirror": "data/artex_skills.json"
+  "artex_skill_mirror": "data/artex_skills.json",
+  "auto_apply_patches": false,
+  "patch_hooks_file": "config/patch_hooks.json",
+  "fingerprint": {
+    "inventory_file": "config/inventory.json",
+    "probe_enabled": true
+  }
 }

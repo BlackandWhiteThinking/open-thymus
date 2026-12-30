@@ -1,0 +1,7 @@
+{
+  "_comment": "Commands that RECEIVE antibody payloads on stdin and apply them. NOTHING runs unless auto_apply_patches=true in settings AND a hook matches. Use argv-safe commands; payload is never interpolated into the command line.",
+  "hooks": [
+    {"id": "waf-virtual-patch", "match_technique": ["T1190", "CVE-*"], "command": "/usr/local/bin/apply_waf_rule.sh"},
+    {"id": "secops-notify", "match_technique": ["*"], "command": "slack-notify --channel secops"}
+  ]
+}

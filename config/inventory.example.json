@@ -1,0 +1,8 @@
+{
+  "_comment": "Your software inventory. Authoritative source for herd-antibody matching. Generate with: syft packages dir:. -o json | jq '{components: [.artifacts[] | {name: .name, version: .version}], cves: []}'  -- or maintain by hand.",
+  "components": [
+    {"name": "nginx", "version": "1.24.0"},
+    {"name": "openssl", "version": "3.0.8"}
+  ],
+  "cves": ["CVE-2023-44487"]
+}
