@@ -120,12 +120,17 @@ pytest
 
 - [x] V1 skeleton: three-mode orchestrator, RoE hard-stop, local ARTEX adapter,
       security.txt consent scanner, immune memory, herd-network client
-- [ ] LLM-generated antibodies (local model integration for patch generation)
+- [x] Always-on daemon mode (scheduler, backoff/jitter, SIGHUP RoE reload, systemd unit)
+- [x] Closed learning loop: real stack fingerprinting (inventory + RoE-gated banner
+      probes), 3-tier vulnerability matching, deterministic remediation knowledge
+      base, verified hook-based patch application (`auto_apply_patches` opt-in)
+- [ ] LLM-generated antibodies (optional upgrade on top of the rule KB)
 - [x] Herd-network client: Ed25519-signed antibodies, signature verification,
       reputation ranking, confirmation feedback, offline outbox/inbox
 - [x] Public herd-immunity registry server (`registry/` — FastAPI + SQLite)
 - [ ] Detection-rule export (Sigma / Snort / WAF rules)
 - [ ] CI integration ("immune tests" run on every deploy)
+- [ ] Packaging: `pip install open-thymus` with CLI entrypoint
 - [ ] Narrative/perception-layer vectors (second-order failure simulation)
 
 ## Running the registry (global network hub)
