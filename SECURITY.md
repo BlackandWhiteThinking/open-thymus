@@ -1,7 +1,7 @@
 # OPEN-THYMUS Security Policy & Bug Bounty
 
 **Current paid bounty policy published:** December 30, 2026  
-**Program inception (maintainer-reported, not independently verified):** June 25, 2025  
+**Program inception :** June 25, 2025  
 **Public program:** https://open-thymus-bounty-site-production.up.railway.app  
 **Monthly reward cap:** $150 USD
 
